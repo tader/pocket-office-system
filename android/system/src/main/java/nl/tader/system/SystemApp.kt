@@ -18,7 +18,7 @@ class SystemApp(private val openDocument:(JSONObject)->Unit):EpocApp {
  override fun create(host:EpocHost):View {
   val files=SystemFiles(host,openDocument)
   host.commands(files.menuCommands())
-  return host.shell(name,files,listOf("system.settings","system.recent","system.new-file","system.new-folder","system.android").map{files.command(it)},files)
+  return host.shell(name,files,listOf("system.settings","system.recent","system.new-file","system.new-folder","system.store").map{files.command(it)},files)
  }
 }
 
@@ -31,6 +31,7 @@ private class SystemFiles(val host:EpocHost,val openDocument:(JSONObject)->Unit)
   EpocCommand("Openen",id="system.open",shortcutLabel="Enter",enabledNow={selected()!=null}){openSelected()},
   EpocCommand("Nieuw bestand",id="system.new-file",menuPath=listOf("Nieuw"),shortcutKey=KeyEvent.KEYCODE_N,shortcutLabel="Ctrl+N"){newFile()},
   EpocCommand("Nieuwe map",id="system.new-folder",menuPath=listOf("Nieuw"),shortcutKey=KeyEvent.KEYCODE_F,shortcutLabel="Ctrl+F"){newFolder()},
+  EpocCommand("Appwinkel",id="system.store",group="Extra",shortcutKey=KeyEvent.KEYCODE_A,shortcutShift=true,shortcutLabel="Ctrl+Shift+A"){host.activity.startActivity(Intent(host.activity,nl.tader.system.store.AppStoreActivity::class.java))},
   EpocCommand("Android-app toevoegen",id="system.android",menuPath=listOf("Nieuw")){addAndroidApp()},
   EpocCommand("App-snelkoppeling toevoegen",id="system.suite",menuPath=listOf("Nieuw")){addSuiteApp()},
   EpocCommand("Aan app-balk toevoegen",id="dock.pin",group="Bewerken",enabledNow={selected()?.let{it.optString("kind") in listOf("app","launch","document","pin")&&it.optString("key") !in pendingCreates}==true}){pinSelected()},

@@ -49,9 +49,9 @@ class SystemNativeUiTest {
  @After fun finish(){PopupRegistry.active().reversed().forEach{it.dismiss()};activity.finish();idle();UiStyle.set(activity,"light")}
  @Test fun rightActionsAndPathChooserAreRegisteredWithNewGrouping(){
   val root=SystemApp{}.create(host)
-  for(id in listOf("system.settings","system.recent","system.new-file","system.new-folder","system.android"))assertSame(command(id),(root as EpocShell).railCommands.single{it.id==id})
+  for(id in listOf("system.settings","system.recent","system.new-file","system.new-folder","system.store"))assertSame(command(id),(root as EpocShell).railCommands.single{it.id==id})
   for(id in listOf("system.new-file","system.new-folder","system.android","system.suite")){assertEquals("Bestand",command(id).group);assertEquals(listOf("Nieuw"),command(id).menuPath)}
-  assertEquals("Extra",command("system.settings").group);assertTrue(all(root).any{it.tag===command("system.folder")})
+  assertEquals("Extra",command("system.store").group);assertEquals("Extra",command("system.settings").group);assertTrue(all(root).any{it.tag===command("system.folder")})
   assertFalse(command("system.up").enabledNow!!());assertFalse(command("system.delete").enabledNow!!())
  }
  @Test fun refreshDuringAnInflightReadDoesNotReplaceNewerViewWithStaleData(){
