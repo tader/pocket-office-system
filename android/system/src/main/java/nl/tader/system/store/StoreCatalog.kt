@@ -4,7 +4,7 @@ import org.json.JSONObject
 import java.net.URI
 
 /** Public publisher allowlist. Library-only applications are delivered inside Pocket Office. */
-data class StoreApp(val name: String, val repository: String, val packageName: String, val summary: String, val bundled: Boolean = false) {
+data class StoreApp(val name: String, val repository: String, val packageName: String, val summary: String, val bundled: Boolean = false, val signerSha256: String = "1e72cab42b58f76797cd3420da12958744fc6ea54f3cbd4894c8ed072913eec4") {
     val releasesUrl get() = "https://github.com/tader/$repository/releases"
 }
 data class StoreRelease(val tag: String, val asset: String, val url: String, val size: Long, val sha256: String)
@@ -35,6 +35,9 @@ object StoreCatalog {
         val u = URI(value)
         u.scheme == "https" && u.host == "github.com" && u.port == -1 && u.userInfo == null && u.fragment == null && u.query == null && u.path.startsWith("/tader/${app.repository}/releases/download/") && u.path.split('/').none { it == "." || it == ".." }
     } catch (_: Exception) { false }
+    fun releaseUrl(app: StoreApp, release: StoreRelease): Boolean = assetUrl(app, release.url) && try {
+        URI(release.url).path == "/tader/${app.repository}/releases/download/${release.tag}/${release.asset}"
+    } catch (_: Exception) { false }
     fun redirectUrl(value: String): Boolean = try {
         val u = URI(value)
         u.scheme == "https" && u.host in setOf("github.com", "api.github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com", "github-releases.githubusercontent.com") && u.userInfo == null && u.fragment == null && u.port == -1
@@ -47,7 +50,7 @@ object StoreCatalog {
         val assets = json.optJSONArray("assets") ?: return ReleaseResult.NoApk
         val eligible = (0 until minOf(assets.length(), 500)).mapNotNull { assets.optJSONObject(it) }.filter { a ->
             val name = a.optString("name")
-            name.matches(Regex("[A-Za-z0-9._-]+\\.apk")) && !name.contains("unsigned", true) && !name.contains("androidtest", true) && a.optString("state") == "uploaded" && a.optLong("size") in 4..MAX_APK && assetUrl(app, a.optString("browser_download_url"))
+            name.matches(Regex("[A-Za-z0-9._-]+\\.apk")) && !name.contains("unsigned", true) && !name.contains("androidtest", true) && a.optString("state") == "uploaded" && a.optLong("size") in 4..MAX_APK && releaseUrl(app, StoreRelease(tag, name, a.optString("browser_download_url"), a.optLong("size"), ""))
         }
         val architecture = listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
         val candidates = eligible.filter { a -> architecture.none { a.optString("name").contains(it) } || abis.any { a.optString("name").contains(it) } }

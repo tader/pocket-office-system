@@ -31,6 +31,10 @@ class StoreCatalogTest {
   assertEquals(ReleaseResult.NoApk,StoreCatalog.parse(app,release(asset(repo="pocket-office-other")),listOf("arm64-v8a")))
   assertEquals(ReleaseResult.NoApk,StoreCatalog.parse(app,release(asset("one.apk"),asset("two.apk")),listOf("arm64-v8a")))
  }
+ @Test fun assetMustBelongToExactReleaseTagAndFilename(){
+  assertEquals(ReleaseResult.NoApk,StoreCatalog.parse(app,release(asset().put("browser_download_url","https://github.com/tader/${app.repository}/releases/download/v9/FreeCell.apk")),listOf("arm64-v8a")))
+  assertEquals(ReleaseResult.NoApk,StoreCatalog.parse(app,release(asset().put("browser_download_url","https://github.com/tader/${app.repository}/releases/download/v0.1.0/other.apk")),listOf("arm64-v8a")))
+ }
  @Test fun architectureMustMatchAndUniversalTakesPriority(){
   val parsed=StoreCatalog.parse(app,release(asset("app-arm64-v8a.apk"),asset("app-x86_64.apk")),listOf("arm64-v8a")) as ReleaseResult.Available
   assertEquals("app-arm64-v8a.apk",parsed.release.asset)

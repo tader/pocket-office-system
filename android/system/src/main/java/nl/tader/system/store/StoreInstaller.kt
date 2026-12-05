@@ -28,6 +28,7 @@ internal object StoreInstaller {
         require(candidate.applicationInfo?.let { it.minSdkVersion <= Build.VERSION.SDK_INT } == true) { "android-version" }
         require(candidate.versionName?.removePrefix("v") == release.tag.removePrefix("v")) { "version-name" }
         require(signers(candidate).isNotEmpty()) { "unsigned" }
+        require(signers(candidate) == setOf(app.signerSha256)) { "signer" }
         if (current != null) {
             require(version(candidate) > version(current)) { "not-newer" }
             require(signers(current).isNotEmpty() && signers(current) == signers(candidate)) { "signer" }

@@ -49,25 +49,54 @@ class StoreWorkspaceTest {
   workspace.dispose();Thread.sleep(100);Shadows.shadowOf(Looper.getMainLooper()).idle()
   assertNotNull(workspace.statusText())
  }
- @Test fun verifiedDownloadSurvivesReopeningAndIsRemovedAfterInstall(){
+
+ private fun stagedDownload(): Pair<java.io.File,org.json.JSONObject> {
   val app=StoreCatalog.apps[1]
   val file=java.io.File(activity.cacheDir,"appstore/12345678-1234-1234-1234-123456789abc.apk");file.parentFile!!.mkdirs()
   java.util.zip.ZipOutputStream(file.outputStream()).use{it.putNextEntry(java.util.zip.ZipEntry("AndroidManifest.xml"));it.write(byteArrayOf(1,2,3));it.closeEntry()}
   val hash=java.security.MessageDigest.getInstance("SHA-256").digest(file.readBytes()).joinToString(""){"%02x".format(it.toInt()and 255)}
-  val candidate=android.content.pm.PackageInfo().apply{packageName=app.packageName;versionName="0.1.0";versionCode=1;signatures=arrayOf(android.content.pm.Signature("aa11"));applicationInfo=android.content.pm.ApplicationInfo().apply{minSdkVersion=27}}
+  val certificate=StoreWorkspaceTest::class.java.getResourceAsStream("/store-publisher.der")!!.readBytes()
+  val candidate=android.content.pm.PackageInfo().apply{packageName=app.packageName;versionName="0.1.0";versionCode=1;signatures=arrayOf(android.content.pm.Signature(certificate));applicationInfo=android.content.pm.ApplicationInfo().apply{minSdkVersion=27}}
   Shadows.shadowOf(activity.applicationContext.packageManager).setPackageArchiveInfo(file.canonicalPath,candidate)
   val saved=org.json.JSONObject().put("file",file.name).put("tag","v0.1.0").put("asset","app.apk").put("url","https://github.com/tader/${app.repository}/releases/download/v0.1.0/app.apk").put("size",file.length()).put("sha256",hash).put("code",1)
   activity.getSharedPreferences("appstore-ready",0).edit().putString(app.repository,saved.toString()).commit()
-  StoreInstaller.validate(activity.applicationContext,app,StoreRelease("v0.1.0","app.apk",saved.getString("url"),file.length(),hash),file.canonicalFile)
+  return file to saved
+ }
+ private fun appRow(workspace:StoreWorkspace):View{val list=all(workspace).filterIsInstance<ListView>().single();return list.adapter.getView(0,null,list)}
+ @Test fun verifiedDownloadSurvivesReopeningAndIsRemovedAfterInstall(){
+  val (file,_)=stagedDownload();val app=StoreCatalog.apps[1]
   val workspace=show(object:StoreNetwork(){override fun latest(app:StoreApp)=ReleaseResult.Missing})
   all(workspace).filterIsInstance<EditText>().single().setText("freecell")
-  val list=all(workspace).filterIsInstance<ListView>().single()
-  await{all(list.adapter.getView(0,null,list)).filterIsInstance<Button>().any{it.contentDescription=="Install FreeCell"}}
+  await{all(appRow(workspace)).filterIsInstance<Button>().any{it.contentDescription=="Install FreeCell"}}
+  val candidate=activity.applicationContext.packageManager.getPackageArchiveInfo(file.canonicalPath,android.content.pm.PackageManager.GET_SIGNATURES)!!
   Shadows.shadowOf(activity.applicationContext.packageManager).installPackage(candidate)
-  workspace.refreshInstalled()
-  await{!file.exists()}
-  assertNull(activity.getSharedPreferences("appstore-ready",0).getString(app.repository,null))
-  workspace.dispose()
+  workspace.refreshInstalled();await{!file.exists()}
+  assertNull(activity.getSharedPreferences("appstore-ready",0).getString(app.repository,null));workspace.dispose()
  }
-
+ @Test fun evictedReadyApkReturnsToFreshDownloadState(){
+  val (file,saved)=stagedDownload();val app=StoreCatalog.apps[1]
+  val release=StoreRelease("v0.1.0","app.apk",saved.getString("url"),saved.getLong("size"),saved.getString("sha256"))
+  val workspace=show(object:StoreNetwork(){override fun latest(app:StoreApp)=ReleaseResult.Available(release)})
+  all(workspace).filterIsInstance<EditText>().single().setText("freecell")
+  await{all(appRow(workspace)).filterIsInstance<TextView>().any{it.text.contains("Verified and ready")}}
+  assertTrue(file.delete());all(appRow(workspace)).filterIsInstance<Button>().single().performClick()
+  assertNull(activity.getSharedPreferences("appstore-ready",0).getString(app.repository,null))
+  assertTrue(all(appRow(workspace)).filterIsInstance<TextView>().none{it.text.contains("Verified and ready")})
+  assertEquals("Install",all(appRow(workspace)).filterIsInstance<Button>().single().text.toString());workspace.dispose()
+ }
+ @Test fun firstInstallRejectsAnotherPublisherCertificate(){
+  val (file,saved)=stagedDownload();val app=StoreCatalog.apps[1]
+  val candidate=activity.applicationContext.packageManager.getPackageArchiveInfo(file.canonicalPath,android.content.pm.PackageManager.GET_SIGNATURES)!!
+  candidate.signatures=arrayOf(android.content.pm.Signature("aa11"))
+  Shadows.shadowOf(activity.applicationContext.packageManager).setPackageArchiveInfo(file.canonicalPath,candidate)
+  try{StoreInstaller.validate(activity.applicationContext,app,StoreRelease("v0.1.0","app.apk",saved.getString("url"),saved.getLong("size"),saved.getString("sha256")),file.canonicalFile);fail("Wrong publisher should be rejected")}catch(e:IllegalArgumentException){assertEquals("signer",e.message)}
+ }
+ @Test fun trimmedSearchProvidesEmptyStateAndClearAction(){
+  val workspace=show(object:StoreNetwork(){override fun latest(app:StoreApp)=ReleaseResult.Missing})
+  val search=all(workspace).filterIsInstance<EditText>().single();search.setText("  freecell  ")
+  val list=all(workspace).filterIsInstance<ListView>().single();assertEquals(1,list.adapter.count)
+  search.setText("nothing-matches");assertEquals(0,list.adapter.count)
+  assertTrue(all(workspace).filterIsInstance<TextView>().any{it.text=="No apps match"})
+  all(workspace).filterIsInstance<Button>().single{it.text=="Clear search"}.performClick();assertEquals(StoreCatalog.apps.size,list.adapter.count);workspace.dispose()
+ }
 }

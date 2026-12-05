@@ -36,7 +36,7 @@ internal class StoreWorkspace(private val host: Activity, private val network: S
     private data class Installed(val version: String, val code: Long)
     private data class Download(val app: StoreApp, val cancel: AtomicBoolean, var done: Long = 0, val size: Long)
     private data class Ready(val app: StoreApp, val release: StoreRelease, val file: File, val code: Long)
-    companion object { private val worker = Executors.newFixedThreadPool(3) }
+    companion object { private val worker = Executors.newFixedThreadPool(4) }
     private val main = Handler(Looper.getMainLooper())
     private val downloads = context.getSharedPreferences("appstore-ready", 0)
     private val rows = StoreCatalog.apps.map { Row() }
@@ -51,6 +51,9 @@ internal class StoreWorkspace(private val host: Activity, private val network: S
     private val status = TextView(context)
     private val list = ListView(context)
     private val search = EditText(context)
+    private val empty = LinearLayout(context)
+    private val emptyText = TextView(context)
+    private val clearSearch = Button(context)
     private fun dp(value: Int) = (value * resources.displayMetrics.density + .5f).toInt()
     private fun t(nl: String, en: String) = UiStyle.label(en, nl)
     private val adapter = object : BaseAdapter() {
@@ -65,13 +68,19 @@ internal class StoreWorkspace(private val host: Activity, private val network: S
         addView(search.apply { hint = t("Apps zoeken", "Search apps"); contentDescription = hint; setSingleLine(true); textSize = 14f; setPadding(dp(12), 0, dp(12), 0); UiStyle.bindText(this) }, LayoutParams(-1, dp(44)))
         addView(status.apply { textSize = 12f; setPadding(dp(12), 0, dp(12), 0); gravity = Gravity.CENTER_VERTICAL; maxLines = 2; UiStyle.bindText(this); accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }, LayoutParams(-1, dp(38)))
         addView(list.apply { dividerHeight = dp(1); adapter = this@StoreWorkspace.adapter; itemsCanFocus = true; choiceMode = AbsListView.CHOICE_MODE_SINGLE }, LayoutParams(-1, 0, 1f))
+        addView(empty.apply {
+            orientation = VERTICAL; gravity = Gravity.CENTER
+            addView(emptyText.apply { textSize = 16f; UiStyle.bindText(this) })
+            addView(clearSearch.apply { isAllCaps = false; UiStyle.bindText(this); setOnClickListener { search.setText("") } }, LayoutParams(-2, dp(48)))
+        }, LayoutParams(-1, 0, 1f))
+        list.emptyView = empty
         search.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { filtered = StoreCatalog.apps.indices.filter { StoreCatalog.apps[it].name.contains(s?.toString().orEmpty(), true) }; adapter.notifyDataSetChanged() }
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { val query = s?.toString().orEmpty().trim(); filtered = StoreCatalog.apps.indices.filter { Ui.text(StoreCatalog.apps[it].name).contains(query, true) || StoreCatalog.apps[it].name.contains(query, true) }; adapter.notifyDataSetChanged() }
             override fun afterTextChanged(s: Editable?) {}
         })
         UiStyle.watch(this, "store-surface") { setBackgroundColor(UiStyle.current().paper); list.setBackgroundColor(UiStyle.current().paper); search.background = UiStyle.background(context, UiStyle.current().surface); updateVisible() }
-        Ui.watch(this, "store-language") { search.hint = t("Apps zoeken", "Search apps"); updateVisible() }
+        Ui.watch(this, "store-language") { search.hint = t("Apps zoeken", "Search apps"); search.contentDescription = search.hint; updateVisible() }
         refreshInstalled(); restoreReady(); refresh()
     }
     private inner class AppRow : LinearLayout(this@StoreWorkspace.context) {
@@ -98,7 +107,7 @@ internal class StoreWorkspace(private val host: Activity, private val network: S
                 addState(intArrayOf(android.R.attr.state_pressed), UiStyle.background(context, s.selection))
                 addState(intArrayOf(), UiStyle.background(context, s.surface))
             }
-            title.text = Ui.text(app.name)
+            title.text = if (app.name == "FreeCell" && !app.bundled) t("FreeCell (losse app)", "FreeCell (standalone)") else Ui.text(app.name)
             if (iconName != app.name) { icon.removeAllViews(); icon.addView(EpocAppIcon(context, if (app.name == "Pocket Office") "System" else app.name), FrameLayout.LayoutParams(-1, -1)); iconName = app.name }
             val downloading = download?.takeIf { it.app == app }
             bar.visibility = if (downloading != null) VISIBLE else GONE
@@ -133,6 +142,7 @@ internal class StoreWorkspace(private val host: Activity, private val network: S
     private fun updateVisible() {
         if (disposed) return
         (getChildAt(0) as? TextView)?.text = t("Pocket Office-apps", "Pocket Office apps")
+        emptyText.text = t("Geen apps gevonden", "No apps match"); clearSearch.text = t("Zoekveld wissen", "Clear search")
         status.text = if (pending > 0) t("Releases controleren…", "Checking releases…") else t("Van GitHub Releases · uitgever tader · Android bevestigt elke installatie", "From GitHub Releases · publisher tader · Android confirms every installation")
         for (i in 0 until list.childCount) (list.getChildAt(i) as? AppRow)?.bind()
     }
@@ -167,7 +177,7 @@ internal class StoreWorkspace(private val host: Activity, private val network: S
     }
     private fun act(index: Int) {
         val app = StoreCatalog.apps[index]; val row = rows[index]
-        download?.takeIf { it.app == app }?.let { it.cancel.set(true); updateVisible(); return }
+        download?.takeIf { it.app == app }?.let { task -> task.cancel.set(true); download = null; worker.execute { network.cancel(task.cancel) }; updateVisible(); return }
         ready[app.repository]?.let { install(it); return }
         val local = installed[app.packageName]
         if (app.bundled || local != null && (row.result !is ReleaseResult.Available || row.release?.let { StoreCatalog.newer(it.tag, local.version) == false } == true)) { open(app); return }
@@ -210,17 +220,25 @@ internal class StoreWorkspace(private val host: Activity, private val network: S
                     val directory = File(host.cacheDir, "appstore").canonicalFile
                     val candidateFile = File(directory, name).canonicalFile; require(candidateFile.parentFile == directory && candidateFile.isFile); file = candidateFile
                     val release = StoreRelease(json.getString("tag"), json.getString("asset"), json.getString("url"), json.getLong("size"), json.getString("sha256"))
-                    require(StoreCatalog.assetUrl(app, release.url) && file.length() == release.size && release.size in 4..StoreCatalog.MAX_APK)
+                    require(StoreCatalog.releaseUrl(app, release) && file.length() == release.size && release.size in 4..StoreCatalog.MAX_APK)
                     val hash = java.security.MessageDigest.getInstance("SHA-256"); file.inputStream().use { input -> val buffer = ByteArray(32768); while (true) { val n = input.read(buffer); if (n < 0) break; hash.update(buffer, 0, n) } }
                     require(hash.digest().joinToString("") { "%02x".format(it.toInt() and 255) } == release.sha256)
                     val candidate = StoreInstaller.validate(host.applicationContext, app, release, file)
                     val value = Ready(app, release, file, StoreInstaller.version(candidate))
-                    main.post { if (!disposed && !ready.containsKey(app.repository) && download?.app != app) { ready[app.repository] = value; updateVisible() } }
+                    main.post { if (!disposed && !ready.containsKey(app.repository) && download?.app != app) {
+                        if (installed[app.packageName]?.code?.let { it >= value.code } == true) { downloads.edit().remove(app.repository).apply(); value.file.delete() }
+                        else ready[app.repository] = value
+                        updateVisible()
+                    } }
                 } catch (_: Exception) { downloads.edit().remove(app.repository).apply(); file?.delete() }
             }
         }
     }
     private fun install(ready: Ready) {
+        if (!ready.file.isFile || ready.file.length() != ready.release.size) {
+            this.ready.remove(ready.app.repository); downloads.edit().remove(ready.app.repository).apply(); ready.file.delete(); updateVisible()
+            inform(t("Het downloadbestand is niet meer beschikbaar. Tik opnieuw op Installeren om het opnieuw te downloaden.", "The downloaded file is no longer available. Tap Install again to download it again.")); return
+        }
         if (!StoreInstaller.permitted(host)) {
             EpocDialogBuilder(host).titleUi { t("Installatie toestaan", "Allow installation") }.messageUi { t("Sta Pocket Office in Android toe om apps te installeren. Keer daarna terug en tik op Installeren; opnieuw downloaden is niet nodig.", "Allow Pocket Office to install apps in Android settings. Return here and tap Install; no new download is needed.") }.negativeUi("Annuleren", null).positiveUi("Instellingen") { _, _ -> StoreInstaller.settings(host) }.showUi(); return
         }
@@ -235,7 +253,7 @@ internal class StoreWorkspace(private val host: Activity, private val network: S
         else -> t("Downloaden mislukt. Controleer de verbinding en probeer opnieuw.", "Download failed. Check the connection and retry.")
     }
     private fun inform(message: String) { if (!disposed && !host.isFinishing && !host.isDestroyed) EpocDialogBuilder(host).titleUi { t("Appwinkel", "App store") }.messageUi(message).positiveUi("Sluiten", null).showUi() }
-    fun dispose() { disposed = true; download?.cancel?.set(true) }
+    fun dispose() { disposed = true; download?.let { task -> task.cancel.set(true); worker.execute { network.cancel(task.cancel) } } }
     override fun menuCommands() = listOf(
         EpocCommand(UiStyle.label("Refresh", "Vernieuwen"), id = "store.refresh", shortcutKey = KeyEvent.KEYCODE_R, shortcutLabel = "Ctrl+R", enabledNow = { pending == 0 }) { refresh() },
         EpocCommand(UiStyle.label("Back to System", "Terug naar System"), id = "store.close", group = "Bestand") { host.finish() })
