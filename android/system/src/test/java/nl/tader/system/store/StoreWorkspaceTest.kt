@@ -1,6 +1,9 @@
 package nl.tader.system.store
 
 import android.app.Activity
+import android.content.ComponentName
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Looper
 import android.view.*
 import android.widget.*
@@ -78,12 +81,65 @@ class StoreWorkspaceTest {
   assertTrue(workspace.statusText().contains("GitHub Releases"));assertTrue(all(workspace).filterIsInstance<Button>().any{it.text=="Unavailable"})
   workspace.dispose()
  }
- @Test fun networkFailuresAreShownWithoutCrashingOrDroppingBundledApps(){
-  val workspace=show(object:StoreNetwork(){override fun latest(app:StoreApp):ReleaseResult{throw java.io.IOException("offline")}})
-  await{workspace.menuCommands().first().enabledNow!!.invoke()}
-  assertTrue(all(workspace).filterIsInstance<TextView>().any{it.text.contains("Offline")})
-  assertTrue(all(workspace).filterIsInstance<Button>().any{it.text=="Open"})
+ @Test fun chatShowsDeniedAccessWithNoInstallActionAfterCachedMissingRelease() {
+  val appContext = activity.applicationContext
+  appContext.getSharedPreferences("appstore-catalog", 0).edit().clear().commit()
+  val chat = StoreCatalog.apps.single { it.packageName == "nl.tader.pocketoffice.chat" }
+  val initial = object : StoreNetwork(appContext) {
+   override fun latest(app: StoreApp) = ReleaseResult.Missing
+  }
+  initial.refresh(listOf(chat))
+  appContext.getSharedPreferences("appstore-catalog", 0).edit().remove("next").commit()
+
+  val workspace = show(object : StoreNetwork(appContext) {
+   override fun latest(app: StoreApp) = ReleaseResult.Failed("permission")
+  })
+  all(workspace).filterIsInstance<EditText>().single().setText("chat")
+  val list = all(workspace).filterIsInstance<ListView>().single()
+  assertEquals(1, list.adapter.count)
+  await {
+   all(appRow(workspace)).filterIsInstance<TextView>().any { it.text == "GitHub access denied" }
+  }
+  val action = all(appRow(workspace)).filterIsInstance<Button>().single()
+  assertFalse(action.isEnabled)
+  assertEquals("Unavailable Chat", action.contentDescription)
   workspace.dispose()
+ }
+ @Test fun networkFailuresAreShownWithoutCrashingOrDroppingBundledApps() {
+  val suiteLauncher = ComponentName("nl.tader.pocketoffice", "nl.tader.pocketoffice.TestLauncher")
+  val packageManager = Shadows.shadowOf(activity.packageManager)
+  packageManager.addActivityIfNotPresent(suiteLauncher).exported = true
+  packageManager.addIntentFilterForActivity(suiteLauncher, IntentFilter(Intent.ACTION_MAIN).apply {
+   addCategory(Intent.CATEGORY_LAUNCHER)
+  })
+
+  val workspace = show(object : StoreNetwork() {
+   override fun latest(app: StoreApp): ReleaseResult = throw java.io.IOException("offline")
+  })
+  try {
+   await { workspace.menuCommands().first().enabledNow!!.invoke() }
+   assertTrue(all(workspace).filterIsInstance<TextView>().any { it.text.contains("Offline") })
+
+   val list = all(workspace).filterIsInstance<ListView>().single()
+   assertTrue(list.adapter.count > list.childCount)
+   val scrollStep = list.height / 2
+   assertTrue(scrollStep > 0)
+   var openAgenda: Button? = null
+   for (attempt in 0 until list.adapter.count) {
+    openAgenda = all(list).filterIsInstance<Button>().firstOrNull {
+     it.contentDescription == "Open Agenda" && it.isEnabled
+    }
+    if (openAgenda != null) break
+    list.scrollListBy(scrollStep)
+   }
+   assertNotNull("Agenda must have an enabled Open button reachable by scrolling", openAgenda)
+   assertTrue(openAgenda!!.performClick())
+   val launched = Shadows.shadowOf(activity).nextStartedActivity
+   assertEquals(suiteLauncher, launched.component)
+   assertEquals("Agenda", launched.getStringExtra("app"))
+  } finally {
+   workspace.dispose()
+  }
  }
  @Test fun searchWorksWhileReleaseChecksComplete(){
   val workspace=show(object:StoreNetwork(){override fun latest(app:StoreApp)=ReleaseResult.NoApk})

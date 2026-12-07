@@ -67,6 +67,25 @@ class StoreNetworkTest {
   assertTrue(offline.refresh(apps).values.all { it.result is ReleaseResult.Available && it.issue == "offline" && it.saved })
  }
 
+ @Test fun chatDistinguishesAnOmittedEntryFromNoReleaseAndPermissionDenied() {
+  bind()
+  val chat = apps.single { it.packageName == "nl.tader.pocketoffice.chat" }
+  assertEquals("pocket-office-chat", chat.repository)
+  assertEquals(1, StoreCatalog.apps.count { it.repository == chat.repository })
+
+  fun listing(entries: String): StoreListing {
+   context.getSharedPreferences("appstore-catalog", 0).edit().remove("next").commit()
+   return network(mutableListOf()) { Reply(200, """{"releases":{$entries}}""") }
+    .refresh(listOf(chat)).getValue(chat.repository)
+  }
+
+  assertEquals(ReleaseResult.Failed("unavailable"), listing("").result)
+  assertEquals(ReleaseResult.Missing, listing(""""pocket-office-chat":{"release":null}""").result)
+  val denied = listing(""""pocket-office-chat":{"release":null,"issue":"permission"}""")
+  assertEquals("permission", denied.issue)
+  assertFalse(denied.result is ReleaseResult.Available)
+ }
+
  @Test fun oldServerProbesOnceAndDirectRateLimitStopsTheCatalogScan() {
   bind()
   val requests = mutableListOf<Request>()

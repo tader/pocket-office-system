@@ -1,7 +1,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
  <uses-permission android:name="android.permission.INTERNET"/>
  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
- <queries><package android:name="nl.tader.pocketoffice"/><package android:name="nl.tader.pocketoffice.freecell"/></queries>
+ <queries>
+  <package android:name="nl.tader.pocketoffice"/>
+  <package android:name="nl.tader.pocketoffice.freecell"/>
+  <package android:name="nl.tader.pocketoffice.chat"/>
+ </queries>
  <application>
   <activity android:name="nl.tader.system.store.AppStoreActivity" android:exported="false" android:label="App store" android:screenOrientation="landscape"/>
   <provider android:name="nl.tader.system.store.StoreApkProvider" android:authorities="${applicationId}.appstore" android:exported="false" android:grantUriPermissions="true"/>

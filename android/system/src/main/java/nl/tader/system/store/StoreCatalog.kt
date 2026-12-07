@@ -18,9 +18,10 @@ sealed class ReleaseResult {
 object StoreCatalog {
     const val MAX_APK = 150L * 1024 * 1024
     val apps = listOf(
-        StoreApp("Pocket Office", "pocket-office-launcher", "nl.tader.pocketoffice", "System, Agenda, Word, Sheet, Chat and more"),
+        StoreApp("Pocket Office", "pocket-office-launcher", "nl.tader.pocketoffice", "System, Agenda, Word, Sheet and more"),
         StoreApp("FreeCell", "pocket-office-freecell", "nl.tader.pocketoffice.freecell", "Offline cards with keyboard controls and saved games"),
-        *listOf("Agenda", "Word", "Sheet", "Chat", "Email", "Browser", "Memo", "SSH", "Mijnenveger").map { name ->
+        StoreApp("Chat", "pocket-office-chat", "nl.tader.pocketoffice.chat", "Human conversations"),
+        *listOf("Agenda", "Word", "Sheet", "Email", "Browser", "Memo", "SSH", "Mijnenveger").map { name ->
             val repo = if (name == "Mijnenveger") "mines" else name.lowercase(java.util.Locale.ROOT)
             StoreApp(name, "pocket-office-$repo", "nl.tader.pocketoffice", "Included in Pocket Office", true)
         }.toTypedArray()
