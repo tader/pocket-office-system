@@ -121,10 +121,10 @@ internal class StoreWorkspace(private val host: Activity, private val network: S
                 ready[app.repository] != null -> t("Gecontroleerd en klaar voor installatie", "Verified and ready to install") + " " + ready[app.repository]!!.release.tag
                 row.checking && row.result == null -> listOfNotNull(installedText, t("Release controleren…", "Checking release…")).joinToString(" · ")
                 row.result is ReleaseResult.Available -> listOfNotNull(installedText, t("Beschikbaar", "Available") + " ${row.release!!.tag}", savedText).joinToString(" · ")
+                row.issue != null || row.result is ReleaseResult.Failed -> listOfNotNull(installedText, issueText(row.issue)).joinToString(" · ")
                 row.result == ReleaseResult.NoApk -> listOfNotNull(installedText, t("Nog geen installeerbare release", "No installable release yet"), savedText).joinToString(" · ")
                 row.result == ReleaseResult.NoChecksum -> listOfNotNull(t("Release heeft geen controleerbare checksum", "Release has no verifiable checksum"), savedText).joinToString(" · ")
-                row.result is ReleaseResult.Failed -> listOfNotNull(installedText, issueText(row.issue)).joinToString(" · ")
-                else -> listOfNotNull(installedText, t("Nog geen release gepubliceerd", "No release published yet"), savedText).joinToString(" · ")
+                else -> listOfNotNull(installedText, t("Geen stabiele release gevonden", "No stable release found"), savedText).joinToString(" · ")
             }
             val available = row.result is ReleaseResult.Available
             val same = local != null && row.release?.let { StoreCatalog.newer(it.tag, local.version) == false } == true

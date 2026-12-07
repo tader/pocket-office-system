@@ -78,6 +78,30 @@ class StoreWorkspaceTest {
   assertTrue(workspace.statusText().contains("GitHub Releases"));assertTrue(all(workspace).filterIsInstance<Button>().any{it.text=="Unavailable"})
   workspace.dispose()
  }
+ @Test fun chatShowsDeniedAccessWithNoInstallActionAfterCachedMissingRelease() {
+  val appContext = activity.applicationContext
+  appContext.getSharedPreferences("appstore-catalog", 0).edit().clear().commit()
+  val chat = StoreCatalog.apps.single { it.packageName == "nl.tader.pocketoffice.chat" }
+  val initial = object : StoreNetwork(appContext) {
+   override fun latest(app: StoreApp) = ReleaseResult.Missing
+  }
+  initial.refresh(listOf(chat))
+  appContext.getSharedPreferences("appstore-catalog", 0).edit().remove("next").commit()
+
+  val workspace = show(object : StoreNetwork(appContext) {
+   override fun latest(app: StoreApp) = ReleaseResult.Failed("permission")
+  })
+  all(workspace).filterIsInstance<EditText>().single().setText("chat")
+  val list = all(workspace).filterIsInstance<ListView>().single()
+  assertEquals(1, list.adapter.count)
+  await {
+   all(appRow(workspace)).filterIsInstance<TextView>().any { it.text == "GitHub access denied" }
+  }
+  val action = all(appRow(workspace)).filterIsInstance<Button>().single()
+  assertFalse(action.isEnabled)
+  assertEquals("Unavailable Chat", action.contentDescription)
+  workspace.dispose()
+ }
  @Test fun networkFailuresAreShownWithoutCrashingOrDroppingBundledApps(){
   val workspace=show(object:StoreNetwork(){override fun latest(app:StoreApp):ReleaseResult{throw java.io.IOException("offline")}})
   await{workspace.menuCommands().first().enabledNow!!.invoke()}

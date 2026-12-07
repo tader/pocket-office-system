@@ -145,7 +145,7 @@ internal open class StoreNetwork(
         try {
             c.instanceFollowRedirects = false
             c.connectTimeout = 8000
-            c.readTimeout = 20000
+            c.readTimeout = 30000
             c.useCaches = false
             c.setRequestProperty("Accept", "application/json")
             c.setRequestProperty("Authorization", "Bearer ${deviceToken(binding)}")
@@ -156,7 +156,7 @@ internal open class StoreNetwork(
                 200 -> Unit
                 else -> throw StoreFailure("unavailable")
             }
-            val raw = c.inputStream.use { it.readNBytesBounded(2 * METADATA_LIMIT) }
+            val raw = c.inputStream.use { it.readNBytesBounded(3 * METADATA_LIMIT) }
             val json = JSONObject(String(raw, Charsets.UTF_8))
             return ServerCatalog(json.getJSONObject("releases"), retryAfter = json.optLong("retryAfter").coerceIn(0, 3600))
         } finally {
@@ -170,7 +170,7 @@ internal open class StoreNetwork(
             val problem = row?.optString("issue")?.takeIf { it in setOf("rate-limit", "permission", "unavailable") } ?: issue
             val result = when (val release = row?.opt("release")) {
                 is JSONObject -> StoreCatalog.parse(app, release, android.os.Build.SUPPORTED_ABIS.toList())
-                JSONObject.NULL -> ReleaseResult.Missing
+                JSONObject.NULL -> if (problem == null) ReleaseResult.Missing else ReleaseResult.Failed(problem)
                 else -> ReleaseResult.Failed(problem ?: "unavailable")
             }
             return StoreListing(result, problem ?: (result as? ReleaseResult.Failed)?.reason)

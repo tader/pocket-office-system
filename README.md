@@ -31,7 +31,7 @@ GitHub Actions checks every branch and pull request. Release Please manages vers
 
 ## App store
 
-Open **App store** from System's right rail or the Extra menu. It checks stable GitHub Releases from the curated `tader/pocket-office-*` repositories. Pocket Office updates and standalone FreeCell APKs can be installed; other feature modules are included in Pocket Office and open directly.
+Open **App store** from System's right rail or the Extra menu. It checks stable GitHub Releases from the curated `tader/pocket-office-*` repositories. Pocket Office updates and standalone FreeCell and Chat APKs can be installed when a compatible stable release is available. Other feature modules are included in Pocket Office and open directly. Standalone Chat uses `nl.tader.pocketoffice.chat` and the Pocket Office publisher certificate. A bound server needs a catalog that includes Chat to show its release status.
 
 Downloads require GitHub's SHA-256 asset digest. Before asking Android to install, the store checks the package, version, Android/CPU compatibility and signing-certificate continuity for updates. Android always confirms installation. Grant Pocket Office permission to install apps when prompted, return to the store and tap Install. A verified download survives reopening the store. No Pocket Office account credentials are sent to GitHub.
 
