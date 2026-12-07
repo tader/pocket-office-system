@@ -24,6 +24,54 @@ class StoreWorkspaceTest {
   return workspace
  }
  private fun await(condition:()->Boolean){val until=System.currentTimeMillis()+5000;while(!condition()&&System.currentTimeMillis()<until){Thread.sleep(10);Shadows.shadowOf(Looper.getMainLooper()).idle()};assertTrue(condition())}
+ @Test fun refreshDuringBackoffShowsWhenCheckingCanResume() {
+  val appContext = activity.applicationContext
+  appContext.getSharedPreferences("appstore-catalog", 0).edit().clear().commit()
+  var requests = 0
+  val network = object : StoreNetwork(appContext) {
+   override fun latest(app: StoreApp): ReleaseResult {
+    requests++
+    return ReleaseResult.Failed("offline")
+   }
+  }
+  val workspace = show(network)
+  val refresh = workspace.menuCommands().first()
+  await { refresh.enabledNow!!.invoke() }
+  assertTrue(workspace.statusText().contains("Check again at"))
+  val attempted = requests
+  refresh.action()
+  await { refresh.enabledNow!!.invoke() }
+  assertTrue(workspace.statusText().contains("Check again at"))
+  assertEquals(attempted, requests)
+  workspace.dispose()
+ }
+
+ @Test fun reopenedDirectCatalogShowsSavedStatusDuringTheCacheWindow() {
+  val appContext = activity.applicationContext
+  appContext.getSharedPreferences("appstore-catalog", 0).edit().clear().commit()
+  val apps = StoreCatalog.apps.filterNot { it.bundled }
+  val online = object : StoreNetwork(appContext) {
+   override fun latest(app: StoreApp) = ReleaseResult.Available(StoreRelease(
+    "v1.2.3", "app.apk", "https://github.com/tader/${app.repository}/releases/download/v1.2.3/app.apk", 42, "a".repeat(64)
+   ))
+  }
+  assertTrue(online.refresh(apps).values.all { !it.saved })
+  val attempts = java.util.concurrent.atomic.AtomicInteger()
+  val offline = object : StoreNetwork(appContext) {
+   override fun latest(app: StoreApp): ReleaseResult {
+    attempts.incrementAndGet()
+    throw java.io.IOException("offline")
+   }
+  }
+  val workspace = show(offline)
+  await { workspace.menuCommands().first().enabledNow!!.invoke() }
+  assertTrue(workspace.statusText().contains("Saved releases"))
+  assertTrue(workspace.statusText().contains("Check again at"))
+  assertTrue(all(appRow(workspace)).filterIsInstance<TextView>().any { it.text.contains("v1.2.3 · Saved") })
+  assertEquals(0, attempts.get())
+  workspace.dispose()
+ }
+
  @Test fun noReleaseStatesRemainUsableAndRefreshEnds(){
   val workspace=show(object:StoreNetwork(){override fun latest(app:StoreApp)=ReleaseResult.Missing})
   await{workspace.menuCommands().first().enabledNow!!.invoke()}

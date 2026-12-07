@@ -31,8 +31,8 @@ class AppStoreActivity : EpocActivity() {
     override fun onDestroy() { if (::catalog.isInitialized) catalog.dispose(); super.onDestroy() }
 }
 
-internal class StoreWorkspace(private val host: Activity, private val network: StoreNetwork = StoreNetwork()) : LinearLayout(host), EpocCommandProvider, EpocStatusProvider {
-    private data class Row(var release: StoreRelease? = null, var result: ReleaseResult? = null, var checking: Boolean = false)
+internal class StoreWorkspace(private val host: Activity, private val network: StoreNetwork = StoreNetwork(host.applicationContext)) : LinearLayout(host), EpocCommandProvider, EpocStatusProvider {
+    private data class Row(var release: StoreRelease? = null, var result: ReleaseResult? = null, var checking: Boolean = false, var issue: String? = null, var saved: Boolean = false)
     private data class Installed(val version: String, val code: Long)
     private data class Download(val app: StoreApp, val cancel: AtomicBoolean, var done: Long = 0, val size: Long)
     private data class Ready(val app: StoreApp, val release: StoreRelease, val file: File, val code: Long)
@@ -48,6 +48,7 @@ internal class StoreWorkspace(private val host: Activity, private val network: S
     private var generation = 0
     private var installedGeneration = 0
     private var pending = 0
+    private var retryAt = 0L
     private val status = TextView(context)
     private val list = ListView(context)
     private val search = EditText(context)
@@ -66,7 +67,7 @@ internal class StoreWorkspace(private val host: Activity, private val network: S
         orientation = VERTICAL; UiStyle.bindSurface(this)
         addView(TextView(context).apply { text = t("Pocket Office-apps", "Pocket Office apps"); textSize = 19f; setPadding(dp(12), dp(8), dp(12), dp(4)); UiStyle.bindText(this) }, LayoutParams(-1, -2))
         addView(search.apply { hint = t("Apps zoeken", "Search apps"); contentDescription = hint; setSingleLine(true); textSize = 14f; setPadding(dp(12), 0, dp(12), 0); UiStyle.bindText(this) }, LayoutParams(-1, dp(44)))
-        addView(status.apply { textSize = 12f; setPadding(dp(12), 0, dp(12), 0); gravity = Gravity.CENTER_VERTICAL; maxLines = 2; UiStyle.bindText(this); accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }, LayoutParams(-1, dp(38)))
+        addView(status.apply { textSize = 12f; setPadding(dp(12), 0, dp(12), 0); gravity = Gravity.CENTER_VERTICAL; minHeight = dp(38); UiStyle.bindText(this); accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }, LayoutParams(-1, -2))
         addView(list.apply { dividerHeight = dp(1); adapter = this@StoreWorkspace.adapter; itemsCanFocus = true; choiceMode = AbsListView.CHOICE_MODE_SINGLE }, LayoutParams(-1, 0, 1f))
         addView(empty.apply {
             orientation = VERTICAL; gravity = Gravity.CENTER
@@ -112,17 +113,18 @@ internal class StoreWorkspace(private val host: Activity, private val network: S
             val downloading = download?.takeIf { it.app == app }
             bar.visibility = if (downloading != null) VISIBLE else GONE
             if (downloading != null) { bar.max = 100; bar.progress = (downloading.done * 100 / downloading.size).toInt().coerceIn(0, 100) }
+            val savedText = if (row.saved) t("Bewaard", "Saved") else null
             val installedText = local?.let { t("Geïnstalleerd", "Installed") + " ${it.version}" }
             details.text = when {
                 app.bundled -> t("Inbegrepen in Pocket Office", "Included in Pocket Office")
                 downloading != null -> t("Downloaden", "Downloading") + " · ${downloading.done * 100 / downloading.size}%"
                 ready[app.repository] != null -> t("Gecontroleerd en klaar voor installatie", "Verified and ready to install") + " " + ready[app.repository]!!.release.tag
-                row.checking -> listOfNotNull(installedText, t("GitHub-release controleren…", "Checking GitHub release…")).joinToString(" · ")
-                row.result is ReleaseResult.Available -> listOfNotNull(installedText, t("Beschikbaar", "Available") + " ${row.release!!.tag}").joinToString(" · ")
-                row.result == ReleaseResult.NoApk -> listOfNotNull(installedText, t("Nog geen installeerbare release", "No installable release yet")).joinToString(" · ")
-                row.result == ReleaseResult.NoChecksum -> t("Release heeft geen controleerbare checksum", "Release has no verifiable checksum")
-                row.result is ReleaseResult.Failed -> listOfNotNull(installedText, if ((row.result as ReleaseResult.Failed).reason == "rate-limit") t("GitHub-limiet bereikt. Probeer later opnieuw.", "GitHub limit reached. Try again later.") else t("Offline of GitHub niet bereikbaar", "Offline or GitHub unavailable")).joinToString(" · ")
-                else -> listOfNotNull(installedText, t("Nog geen release gepubliceerd", "No release published yet")).joinToString(" · ")
+                row.checking && row.result == null -> listOfNotNull(installedText, t("Release controleren…", "Checking release…")).joinToString(" · ")
+                row.result is ReleaseResult.Available -> listOfNotNull(installedText, t("Beschikbaar", "Available") + " ${row.release!!.tag}", savedText).joinToString(" · ")
+                row.result == ReleaseResult.NoApk -> listOfNotNull(installedText, t("Nog geen installeerbare release", "No installable release yet"), savedText).joinToString(" · ")
+                row.result == ReleaseResult.NoChecksum -> listOfNotNull(t("Release heeft geen controleerbare checksum", "Release has no verifiable checksum"), savedText).joinToString(" · ")
+                row.result is ReleaseResult.Failed -> listOfNotNull(installedText, issueText(row.issue)).joinToString(" · ")
+                else -> listOfNotNull(installedText, t("Nog geen release gepubliceerd", "No release published yet"), savedText).joinToString(" · ")
             }
             val available = row.result is ReleaseResult.Available
             val same = local != null && row.release?.let { StoreCatalog.newer(it.tag, local.version) == false } == true
@@ -139,11 +141,29 @@ internal class StoreWorkspace(private val host: Activity, private val network: S
             action.contentDescription = action.text.toString() + " " + app.name
         }
     }
+    private fun issueText(issue: String?) = when (issue) {
+        "rate-limit" -> t("GitHub-limiet bereikt", "GitHub limit reached")
+        "server-auth" -> t("Controleer Eigen server", "Check your server settings")
+        "permission" -> t("GitHub-toegang geweigerd", "GitHub access denied")
+        else -> t("Offline of releases onbereikbaar", "Offline or releases unavailable")
+    }
+
     private fun updateVisible() {
         if (disposed) return
         (getChildAt(0) as? TextView)?.text = t("Pocket Office-apps", "Pocket Office apps")
         emptyText.text = t("Geen apps gevonden", "No apps match"); clearSearch.text = t("Zoekveld wissen", "Clear search")
-        status.text = if (pending > 0) t("Releases controleren…", "Checking releases…") else t("Van GitHub Releases · uitgever tader · Android bevestigt elke installatie", "From GitHub Releases · publisher tader · Android confirms every installation")
+        val issue = rows.firstNotNullOfOrNull { it.issue }
+        val whenToRefresh = if (retryAt > System.currentTimeMillis()) {
+            val minute = ((retryAt + 59_999) / 60_000) * 60_000
+            val time = android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(minute))
+            t("Opnieuw vanaf $time", "Check again at $time")
+        } else t("Kies Vernieuwen", "Choose Refresh")
+        status.text = when {
+            pending > 0 -> t("Releases controleren…", "Checking releases…")
+            issue != null -> issueText(issue) + " · " + whenToRefresh
+            rows.any { it.saved } -> t("Bewaarde releases", "Saved releases") + " · " + whenToRefresh
+            else -> t("Van GitHub Releases · uitgever tader · Android bevestigt elke installatie", "From GitHub Releases · publisher tader · Android confirms every installation")
+        }
         for (i in 0 until list.childCount) (list.getChildAt(i) as? AppRow)?.bind()
     }
     private fun notifyState() { updateVisible(); NativeToolbar.refresh(rootView) }
@@ -160,14 +180,34 @@ internal class StoreWorkspace(private val host: Activity, private val network: S
         if (pending > 0 || disposed) return
         val epoch = ++generation
         val apps = StoreCatalog.apps.withIndex().filter { !it.value.bundled }; pending = apps.size
-        for ((i, app) in apps) {
-            rows[i].checking = true
-            worker.execute {
-                val result = try { network.latest(app) } catch (_: Exception) { ReleaseResult.Failed("offline") }
-                main.post { if (!disposed && generation == epoch) { rows[i].result = result; rows[i].release = (result as? ReleaseResult.Available)?.release; rows[i].checking = false; pending--; notifyState() } }
+        for ((index, app) in apps) {
+            val row = rows[index]
+            if (row.result == null) network.cached(app)?.let { applyListing(row, it) }
+            row.checking = true
+        }
+        worker.execute {
+            val listings = try { network.refresh(apps.map { it.value }) } catch (_: Exception) { emptyMap() }
+            main.post {
+                if (disposed || generation != epoch) return@post
+                retryAt = listings.values.maxOfOrNull { it.retryAt } ?: 0
+                for ((index, app) in apps) {
+                    val listing = listings[app.repository] ?: network.cached(app, "offline")
+                        ?: StoreListing(ReleaseResult.Failed("offline"), "offline")
+                    applyListing(rows[index], listing)
+                    rows[index].checking = false
+                }
+                pending = 0
+                notifyState()
             }
         }
         notifyState()
+    }
+
+    private fun applyListing(row: Row, listing: StoreListing) {
+        row.result = listing.result
+        row.release = (listing.result as? ReleaseResult.Available)?.release
+        row.issue = listing.issue
+        row.saved = listing.saved
     }
     private fun open(app: StoreApp) {
         val target = host.packageManager.getLaunchIntentForPackage(app.packageName)
